@@ -1,18 +1,18 @@
 package cmd
 
 import (
-    "concurrent-data-pipeline/internal/kafka"
-    "concurrent-data-pipeline/internal/logger"
-    "concurrent-data-pipeline/internal/pipeline"
-    "concurrent-data-pipeline/internal/s3"
-    "context"
-    "fmt"
-    "os"
-    "os/signal"
-    "syscall"
-    "time"
+	"concurrent-data-pipeline/internal/kafka"
+	"concurrent-data-pipeline/internal/logger"
+	"concurrent-data-pipeline/internal/pipeline"
+	"concurrent-data-pipeline/internal/s3"
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-    "github.com/spf13/cobra"
+	"github.com/spf13/cobra"
 )
 
 var processCmd = &cobra.Command{
@@ -27,7 +27,6 @@ worker goroutines, and store results in AWS S3.`,
 func init() {
     rootCmd.AddCommand(processCmd)
     
-    // Command-specific flags
     processCmd.Flags().String("source", "kafka", "data source (kafka, file, api)")
     processCmd.Flags().String("topic", "data-pipeline", "Kafka topic to consume from")
     processCmd.Flags().String("s3-bucket", "", "S3 bucket for output storage")
@@ -38,11 +37,9 @@ func runProcess(cmd *cobra.Command, args []string) {
     log := logger.GetLogger()
     log.Info("Starting data pipeline processing")
 
-    // Create context with cancellation
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
 
-    // Handle graceful shutdown
     sigChan := make(chan os.Signal, 1)
     signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
@@ -52,7 +49,6 @@ func runProcess(cmd *cobra.Command, args []string) {
         cancel()
     }()
 
-    // Get command flags
     source, _ := cmd.Flags().GetString("source")
     topic, _ := cmd.Flags().GetString("topic")
     s3Bucket, _ := cmd.Flags().GetString("s3-bucket")
@@ -70,14 +66,12 @@ func runProcess(cmd *cobra.Command, args []string) {
         "workers":    cfg.Workers,
     }).Info("Pipeline configuration")
 
-    // Initialize S3 client
     s3Client, err := s3.NewClient(cfg.S3)
     if err != nil {
         log.WithError(err).Fatal("Failed to initialize S3 client")
         return
     }
 
-    // Initialize Kafka consumer
     kafkaConsumer, err := kafka.NewConsumer(cfg.Kafka)
     if err != nil {
         log.WithError(err).Fatal("Failed to initialize Kafka consumer")
@@ -85,7 +79,6 @@ func runProcess(cmd *cobra.Command, args []string) {
     }
     defer kafkaConsumer.Close()
 
-    // Initialize Kafka producer for output/monitoring
     kafkaProducer, err := kafka.NewProducer(cfg.Kafka)
     if err != nil {
         log.WithError(err).Fatal("Failed to initialize Kafka producer")
@@ -93,7 +86,6 @@ func runProcess(cmd *cobra.Command, args []string) {
     }
     defer kafkaProducer.Close()
 
-    // Create pipeline manager
     manager := pipeline.NewManager(&pipeline.Config{
         Workers:    cfg.Workers,
         BatchSize:  cfg.BatchSize,
@@ -103,7 +95,6 @@ func runProcess(cmd *cobra.Command, args []string) {
         Producer:   kafkaProducer,
     })
 
-    // Start processing based on source type
     switch source {
     case "kafka":
         err = processFromKafka(ctx, manager, kafkaConsumer, topic)
@@ -144,7 +135,7 @@ func processFromKafka(ctx context.Context, manager *pipeline.Manager, consumer *
             log.Info("Shutting down Kafka consumer")
             return manager.Stop()
         default:
-            messages, err := consumer.ConsumeMessages(ctx, 100) // Batch of 100 messages
+            messages, err := consumer.ConsumeMessages(ctx, 100)
             if err != nil {
                 log.WithError(err).Error("Failed to consume messages")
                 continue
@@ -153,7 +144,6 @@ func processFromKafka(ctx context.Context, manager *pipeline.Manager, consumer *
             if len(messages) > 0 {
                 log.WithField("message_count", len(messages)).Debug("Received messages batch")
                 
-                // Convert kafka messages to pipeline messages
                 pipelineMessages := make([]*pipeline.Message, len(messages))
                 for i, kafkaMsg := range messages {
                     pipelineMessages[i] = &pipeline.Message{
@@ -164,7 +154,6 @@ func processFromKafka(ctx context.Context, manager *pipeline.Manager, consumer *
                     }
                 }
                 
-                // Submit batch for processing
                 if err := manager.SubmitBatch(pipelineMessages); err != nil {
                     log.WithError(err).Error("Failed to submit batch for processing")
                 }
@@ -181,7 +170,6 @@ func processFromFile(ctx context.Context, manager *pipeline.Manager, files []str
         return fmt.Errorf("no files specified for processing")
     }
 
-    // Start the pipeline manager
     if err := manager.Start(ctx); err != nil {
         return fmt.Errorf("failed to start pipeline manager: %w", err)
     }
